@@ -8,6 +8,9 @@
 **/.dockerignore
 **/.env
 **/.git
+ragenv/
+data/
+vectorstore/
 **/.gitignore
 **/.project
 **/.settings

@@ -10,14 +10,16 @@ Instead of relying entirely on the LLM's pre-trained knowledge, the application 
 
 ## Features
 
+- PDF upload endpoint (`POST /upload/`) with file-type and empty-PDF validation.
 - PDF document loading and text extraction using PyMuPDF.
 - Text chunking with RecursiveCharacterTextSplitter.
 - Semantic embeddings using Google Gemini Embeddings.
-- Vector storage and similarity search using FAISS.
+- Vector storage and similarity search using FAISS, persisted per `document_id`.
+- Query any previously uploaded document by `document_id`, or the latest upload.
 - Context-based answer generation using Gemini 2.5 Flash.
 - Asynchronous retrieval and LLM invocation.
 - REST API development using FastAPI.
-- Docker support for containerization.
+- Docker support for containerization (Dockerfile + compose).
 
 ## Tech Stack
 
@@ -78,16 +80,19 @@ The application follows this workflow:
 ```text
 RAG_with_FastAPI/
 │
-├── data/
-│   └── SAM.pdf
+├── data/                  # Uploaded PDFs (saved as <document_id>.pdf)
+├── vectorstore/           # FAISS index per document (<document_id>/)
+├── ragenv/                # Virtual environment (git-ignored)
 │
-├── ragenv/
-│
-├── main.py
-├── rag.py
+├── main.py                # FastAPI app entry point
+├── routers.py             # API endpoints (/upload/, /query/)
+├── rag.py                 # RAG logic (load, chunk, embed, retrieve, prompt)
+├── model.py               # Pydantic request/response schemas
 ├── requirements.txt
 ├── Dockerfile
-├── .env
+├── compose.yaml
+├── .env.example           # Copy to .env and add your Gemini API key
+├── .env                   # Your real API key (never commit)
 ├── .gitignore
 └── README.md
 ```
@@ -122,7 +127,7 @@ pip install -r requirements.txt
 
 ### 4. Configure Environment Variables
 
-Create a `.env` file in the project root directory.
+Create a `.env` file in the project root directory (or copy `.env.example`).
 
 ```env
 GEMINI_API_KEY=your_google_gemini_api_key
@@ -132,17 +137,18 @@ Get your API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 **Important:** Never commit your actual API key or `.env` file to GitHub.
 
-### 5. Add Your PDF Document
+### 5. Upload a PDF Document
 
-Place your PDF document inside the `data/` directory.
+There is no fixed PDF path anymore — upload a PDF at runtime through
+`POST /upload/` (from http://localhost:8000/docs, or with curl):
 
-The current implementation uses:
-
-```text
-data/SAM.pdf
+```bash
+curl -F "file=@your-document.pdf" http://localhost:8000/upload/
 ```
 
-If you use a different PDF filename, update the document path in `rag.py`.
+The response contains a `document_id`, `filename`, `total_pages` and
+`total_chunks`. The file is saved to `data/<document_id>.pdf` and its
+FAISS index to `vectorstore/<document_id>/`.
 
 ### 6. Run the Application
 
@@ -170,7 +176,39 @@ http://localhost:8000/docs
 
 You can test the available API endpoints directly from your browser.
 
+## API Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/` | Health check |
+| `POST` | `/upload/` | Upload a PDF (multipart `file`); returns `document_id` |
+| `GET` | `/query/?query=...&document_id=...` | Ask about the latest upload, or a specific `document_id` |
+| `POST` | `/query/` | Same as above with a JSON body: `{"query": "...", "document_id": "..."}` (`document_id` optional) |
+
+```bash
+# Query the most recently uploaded PDF
+curl "http://localhost:8000/query/?query=What%20is%20this%20document%20about%3F"
+
+# Query a specific PDF by its document_id
+curl -X POST http://localhost:8000/query/ \
+  -H "Content-Type: application/json" \
+  -d '{"query": "Summarize this document", "document_id": "<document_id>"}'
+```
+
+Querying before any upload returns `400`; an unknown `document_id` returns `404`.
+
 ## Run with Docker
+
+### Recommended: Docker Compose
+
+```bash
+docker compose up --build
+```
+
+This builds the image, loads `.env`, exposes port `8000`, and mounts
+`data/` and `vectorstore/` so uploaded PDFs and indexes persist.
+
+### Manual Docker commands
 
 ### 1. Build the Docker Image
 
@@ -229,8 +267,9 @@ Current RAG configuration:
 
 ## Limitations
 
-- The current implementation uses a configured PDF document path.
-- FAISS indexing and retrieval persistence need further implementation.
+- Only PDF files are accepted; scanned/image-only PDFs need OCR first.
+- FAISS indexes are persisted to `vectorstore/<document_id>/` and can be reloaded by `document_id` after a restart, but the in-memory retriever cache is cleared on restart.
+- There is no authentication and no upload file-size limit yet.
 - Retrieval quality depends on document extraction, chunking, and embedding quality.
 - Google Gemini API usage is subject to API quotas and rate limits.
 
